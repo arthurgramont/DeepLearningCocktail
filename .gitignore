@@ -1,0 +1,21 @@
+# Environnement virtuel
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Fichiers système
+.DS_Store
+Thumbs.db
+
+# DATASETS (Bloque tous les dossiers contenant des données brutes)
+tps_cours/data/
+shaker_ia/dataset/
+
+# POIDS DE MODÈLES ET SAUVEGARDES LOURDES
+*.pt
+*.pth
+runs/
+*.onnx.data
+
+# Fichiers de logs ou temporaires
+*.log

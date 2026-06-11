@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>MNIST - Dessine un Chiffre</title>
+    <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; text-align: center; background-color: #f4f4f9; }
+        .container { max-width: 500px; margin: auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        
+        #paintCanvas { 
+            border: 3px solid #333; 
+            border-radius: 8px;
+            background: black; 
+            cursor: crosshair;
+            margin: 15px auto;
+            display: block;
+            touch-action: none;
+        }
+        
+        .btn-clear {
+            background-color: #ef4444; color: white; border: none; padding: 10px 20px;
+            font-size: 16px; border-radius: 5px; cursor: pointer; margin-bottom: 15px;
+        }
+        .btn-clear:hover { background-color: #dc2626; }
+        .result-box { margin-top: 20px; padding: 15px; border-radius: 5px; background: #e2e8f0; }
+        #status { font-weight: bold; color: #2563eb; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Dessine un chiffre (0 à 9)</h1>
+        <p id="status">Chargement du modèle...</p>
+        
+        <canvas id="paintCanvas" width="300" height="300"></canvas>
+        <button class="btn-clear" id="clearBtn">Effacer l'ardoise</button>
+
+        <canvas id="resizeCanvas" width="28" height="28" style="display:none;"></canvas>
+
+        <div class="result-box">
+            <h2 id="result">Chiffre détecté : —</h2>
+            <p id="confidence">Confiance : —</p>
+        </div>
+    </div>
+
+    <script>
+        let session = null;
+        const status = document.getElementById('status');
+        const paintCanvas = document.getElementById('paintCanvas');
+        const pCtx = paintCanvas.getContext('2d');
+        const resizeCanvas = document.getElementById('resizeCanvas');
+        const rCtx = resizeCanvas.getContext('2d');
+        const clearBtn = document.getElementById('clearBtn');
+
+        let isDrawing = false;
+
+        // 1. Charger le modèle ONNX unique
+        async function loadModel() {
+            try {
+                // On force l'utilisation du backend CPU (WASM) pour un maximum de compatibilité
+                session = await ort.InferenceSession.create('./mnist_standalone.onnx', { executionProviders: ['wasm'] });
+                status.innerText = "Modèle ONNX chargé avec succès !";
+                status.style.color = "#16a34a";
+            } catch (e) {
+                status.innerText = "Erreur de chargement : " + e.message;
+                status.style.color = "#dc2626";
+                console.error(e);
+            }
+        }
+
+        // 2. Logique de dessin active dès le départ
+        function initDrawingLogic() {
+            pCtx.fillStyle = "black";
+            pCtx.fillRect(0, 0, paintCanvas.width, paintCanvas.height);
+            pCtx.strokeStyle = "white";
+            pCtx.lineWidth = 18; // Un peu plus épais pour correspondre au style de MNIST
+            pCtx.lineCap = "round";
+            pCtx.lineJoin = "round";
+
+            // Souris
+            paintCanvas.addEventListener('mousedown', startDrawing);
+            paintCanvas.addEventListener('mousemove', draw);
+            window.addEventListener('mouseup', stopDrawing);
+
+            // Tactile
+            paintCanvas.addEventListener('touchstart', (e) => startDrawing(e.touches[0]));
+            paintCanvas.addEventListener('touchmove', (e) => { draw(e.touches[0]); e.preventDefault(); });
+            window.addEventListener('touchend', stopDrawing);
+
+            // Bouton Effacer
+            clearBtn.addEventListener('click', () => {
+                pCtx.fillRect(0, 0, paintCanvas.width, paintCanvas.height);
+                document.getElementById('result').innerText = "Chiffre détecté : —";
+                document.getElementById('confidence').innerText = "Confiance : —";
+            });
+        }
+
+        function startDrawing(e) {
+            isDrawing = true;
+            pCtx.beginPath();
+            const rect = paintCanvas.getBoundingClientRect();
+            // Utilisation de clientX/Y combiné avec scrollX/Y pour des coordonnées parfaites
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            pCtx.moveTo(x, y);
+        }
+
+        function draw(e) {
+            if (!isDrawing) return;
+            const rect = paintCanvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            pCtx.lineTo(x, y);
+            pCtx.stroke();
+        }
+
+        function stopDrawing() {
+            if (isDrawing) {
+                isDrawing = false;
+                runInference();
+            }
+        }
+
+        function softmax(logits) {
+            const maxLogit = Math.max(...logits);
+            const scores = logits.map(l => Math.exp(l - maxLogit));
+            const sumScores = scores.reduce((a, b) => a + b, 0);
+            return scores.map(s => s / sumScores);
+        }
+
+        // 3. Inférence
+        async function runInference() {
+            if (!session) {
+                console.log("Le modèle n'est pas encore complètement chargé.");
+                return;
+            }
+
+            // Étape A : Réduire en 28x28
+            rCtx.drawImage(paintCanvas, 0, 0, 300, 300, 0, 0, 28, 28);
+            const imgData = rCtx.getImageData(0, 0, 28, 28);
+            const inputData = new Float32Array(28 * 28);
+
+            for (let i = 0; i < imgData.data.length; i += 4) {
+                inputData[i / 4] = imgData.data[i] / 255.0; 
+            }
+
+            const tensorInput = new ort.Tensor('float32', inputData, [1, 1, 28, 28]);
+
+            try {
+                const results = await session.run({ input_images: tensorInput });
+                const outputLogits = Array.from(results.output_probabilities.data);
+                const probabilities = softmax(outputLogits);
+
+                let maxIndex = 0;
+                let maxProb = probabilities[0];
+                for (let i = 1; i < probabilities.length; i++) {
+                    if (probabilities[i] > maxProb) {
+                        maxProb = probabilities[i];
+                        maxIndex = i;
+                    }
+                }
+
+                document.getElementById('result').innerText = "Chiffre détecté : " + maxIndex;
+                document.getElementById('confidence').innerText = "Confiance : " + (maxProb * 100).toFixed(1) + "%";
+            } catch (err) {
+                console.error("Erreur d'inférence : ", err);
+            }
+        }
+
+        // Lancement immédiat de la structure de dessin, puis chargement asynchrone du modèle
+        initDrawingLogic();
+        loadModel();
+    </script>
+</body>
+</html>
