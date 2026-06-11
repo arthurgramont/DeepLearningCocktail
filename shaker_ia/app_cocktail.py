@@ -115,6 +115,8 @@ async def predict(file: UploadFile = File(...)):
     mean = np.array([0.485, 0.456, 0.406]).reshape(3, 1, 1)
     std = np.array([0.229, 0.224, 0.225]).reshape(3, 1, 1)
     img_np = (img_np - mean) / std
+
+    img_np = img_np.astype(np.float32)
     
     # Ajout d'une dimension supplémentaire pour simuler un paquet : NCHW [Batch=1, Canaux=3, Hauteur=224, Largeur=224]
     img_np = np.expand_dims(img_np, axis=0)
